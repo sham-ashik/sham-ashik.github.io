@@ -1,0 +1,6 @@
+*.sqlite*
+*.csv
+*.json
+.env*
+__pycache__/
+!example-queue.json
