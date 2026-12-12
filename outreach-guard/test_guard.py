@@ -9,7 +9,7 @@ def prospect(a='person@example.com'):
                 hiring_signal_checked=True,international_eligible=True)
 
 def result(a='person@example.com',**overrides):
-    return dict(email=a,state='deliverable',accept_all=False,disposable=False,
+    return dict(email=a,state='deliverable',accept_all=False,disposable=False,mx_record='mx.example.com',
                 no_reply=False,mailbox_full=False,**overrides)
 
 class GuardTests(unittest.TestCase):
@@ -62,8 +62,17 @@ class GuardTests(unittest.TestCase):
     def test_pilot_stops_at_first_failure(self):
         guard.import_bounces(self.c,[dict(id='1',snippet='Your message to person@example.com has been blocked.')])
         self.assertEqual(guard.pause_reason(self.c,['person@example.com','other@example.org']),'pilot_failure_pause')
-    def test_dns_unknown_cannot_reach_provider(self):
-        def never(c,a): raise AssertionError('Must not call provider')
-        self.assertEqual(guard.evaluate(self.c,prospect(),never,lambda a:'dns_unknown')['decision'],'dns_unknown')
+    def test_inconclusive_dns_requires_provider_mx(self):
+        def no_mx(c,a):
+            r=result();r.pop('mx_record');return r,guard.stamp()
+        self.assertEqual(guard.evaluate(self.c,prospect(),no_mx,lambda a:'dns_unknown')['decision'],'provider_mx_evidence_required')
+    def test_provider_can_resolve_inconclusive_local_dns(self):
+        def checked(c,a): return dict(result(),mx_record='mx.example.com'),guard.stamp()
+        self.assertEqual(guard.evaluate(self.c,prospect(),checked,lambda a:'dns_unknown')['decision'],'eligible_for_review')
+    def test_inquiry_does_not_claim_location_eligibility(self):
+        p=prospect();p['international_eligible']=False
+        self.assertEqual(guard.precheck(self.c,p),'location_eligibility_required')
+        p['outreach_type']='eligibility_enquiry'
+        self.assertIsNone(guard.precheck(self.c,p))
 
 if __name__=='__main__':unittest.main()

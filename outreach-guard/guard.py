@@ -80,7 +80,10 @@ def precheck(c, prospect):
     if source.scheme != 'https' or not source.hostname: return 'published_source_required'
     if prospect.get('published_address') is not True: return 'published_address_required'
     if prospect.get('hiring_signal_checked') is not True: return 'hiring_signal_required'
-    if prospect.get('international_eligible') is not True: return 'location_eligibility_required'
+    # A cold eligibility enquiry must explicitly ask about overseas work rather
+    # than claim an unconfirmed location fit or an open vacancy.
+    if prospect.get('international_eligible') is not True and prospect.get('outreach_type') != 'eligibility_enquiry':
+        return 'location_eligibility_required'
     return None
 
 def dns_check(a):
@@ -112,7 +115,7 @@ def verify(c, a):
     except Exception:
         return {'email': a, 'state': 'unknown', 'reason': 'provider_error'}, stamp()
     # Retain only operational flags, never the full provider payload or key.
-    allowed = ('email','state','reason','score','accept_all','disposable','no_reply','mailbox_full')
+    allowed = ('email','state','reason','score','accept_all','disposable','no_reply','mailbox_full','mx_record')
     result = {k:result.get(k) for k in allowed}
     when = stamp()
     c.execute('INSERT OR REPLACE INTO verification VALUES (?,?,?)', (a,json.dumps(result),when));c.commit()
@@ -123,6 +126,7 @@ def provider_decision(a, result):
     if result.get('state') != 'deliverable': return 'verification_' + str(result.get('state', 'unknown'))
     for flag in ('accept_all','disposable','no_reply','mailbox_full'):
         if result.get(flag) is not False: return flag + '_unsafe_or_unknown'
+    if not result.get('mx_record'): return 'provider_mx_evidence_required'
     return 'eligible_for_review'
 
 def evaluate(c, prospect, verifier=verify, resolver=dns_check):
@@ -130,10 +134,13 @@ def evaluate(c, prospect, verifier=verify, resolver=dns_check):
     when = ''; state = ''
     if not reason:
         reason = resolver(prospect['email'])
-        if reason == 'mx_present':
+        if reason in ('mx_present','dns_unknown'):
+            local_dns_unknown = reason == 'dns_unknown'
             result, when = verifier(c, prospect['email'])
             state = result.get('state','unknown')
             reason = provider_decision(prospect['email'], result)
+            if reason == 'eligible_for_review' and local_dns_unknown and not result.get('mx_record'):
+                reason = 'provider_mx_evidence_required'
     return dict(email=prospect.get('email',''), company=prospect.get('company',''),
                 market=prospect.get('market',''), arm=prospect.get('arm',''),
                 decision=reason, verification_state=state, checked_at=when)
